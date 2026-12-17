@@ -1,72 +1,70 @@
-#!/bin/zsh
+#!/usr/bin/env bash
+# Set up the dotfiles on this machine. Safe to run more than once.
+# Written for bash, as zsh may not be installed yet (and macOS ships bash 3.2).
 
-# Set up prompt colors
-RED='\033[0;31m' # Red
-GREEN='\033[0;32m' # Green
+set -euo pipefail
+
+RED='\033[0;31m'
+GREEN='\033[0;32m'
 NC='\033[0m' # No Color
 
-# If using MacOS, customize how colors are echoed
-if [[ $OSTYPE == 'darwin'* ]]; then
-   ESCAPE=""
-else
-   ESCAPE="-e"
-fi
+info() { printf "${RED}### ${GREEN}%s${NC}\n" "$*"; }
+error() { printf "${RED}### %s${NC}\n" "$*" >&2; }
 
-# Change into the .dotfiles directory and update pull the repo, ignoring local changes
-#echo ${ESCAPE} "${RED}### ${GREEN}Pulling the latest version of the repo${NC}"
-#cd ~/.dotfiles
-#git reset --hard
-#git pull
-#boostrap.sh
+# Symlink ~/.dotfiles/$1 to ~/$1, backing up any real file already there
+link() {
+    local src="${HOME}/.dotfiles/${1}"
+    local dest="${HOME}/${1}"
 
-# Create necessary folders
-echo ${ESCAPE} "${RED}### ${GREEN}Creating necessary folders${NC}"
+    if [[ -e "${dest}" && ! -L "${dest}" ]]; then
+        local backup
+        backup="${dest}.backup.$(date +%Y%m%d%H%M%S)"
+        info "Backing up existing ${dest} to ${backup}"
+        mv "${dest}" "${backup}"
+    fi
+    ln -sfn "${src}" "${dest}"
+}
+
+info "Creating necessary folders"
 mkdir -p ~/.local/{bin,share}
 
-#mkdir ~/.local
-#mkdir ~/.local/bin
-#mkdir ~/.local/share
+info "Creating symlinks for dotfiles"
+link .zshrc
+link .gitconfig
+link .local/bin/update-zsh-plugins
 
-# Create symlinks
-echo ${ESCAPE} "${RED}### ${GREEN}Creating symlinks for dotfiles${NC}"
-ln -s ~/.dotfiles/.zshrc ~/.zshrc
-ln -s ~/.dotfiles/.gitconfig ~/.gitconfig
-ln -s ~/.dotfiles/.local/bin/update-zsh-plugins ~/.local/bin/update-zsh-plugins
-
-# Perform Package manager detection and install dependencies
-echo ${ESCAPE} "${RED}### ${GREEN}Installing dependencies (git, zsh & chsh)${NC}"
-echo ${ESCAPE} "${RED}### ${GREEN}Detecting package manager${NC}"
-
-if VERB="$( which apt-get )" 2> /dev/null; then
-   echo ${ESCAPE} "${RED}### ${GREEN}Debian-based distro detected - Using APT${NC}"
-   sudo apt-get -y install git zsh exa
-elif VERB="$( which yum )" 2> /dev/null; then
-   echo ${ESCAPE} "${RED}### ${GREEN}Modern Red Hat-based distro detected - Using Yum${NC}"
-   sudo yum -y install git zsh util-linux-user exa
-elif [[ $OSTYPE == 'darwin'* ]]; then
-   echo ${ESCAPE} "${RED}### ${GREEN}MacOS detected - Checking for Homebrew${NC}"
-   if VERB="$( which brew )" 2> /dev/null; then
-       echo ${ESCAPE} "${RED}### ${GREEN}Using Homebrew${NC}"
-       brew install git exa
-   else
-       echo ${ESCAPE} "${RED}### Homebrew not found - Please install it!${NC}"
-       exit 1
-   fi
+# eza is a nice-to-have that older distros don't package, so don't fail without it
+info "Installing dependencies"
+if [[ ${OSTYPE} == darwin* ]]; then
+    if ! command -v brew > /dev/null; then
+        error "Homebrew not found - Please install it!"
+        exit 1
+    fi
+    info "macOS detected - Using Homebrew"
+    brew install git
+    brew install eza || error "Could not install eza - Continuing without it"
+elif command -v apt-get > /dev/null; then
+    info "Debian-based distro detected - Using APT"
+    sudo apt-get update
+    sudo apt-get -y install git zsh
+    sudo apt-get -y install eza || error "Could not install eza - Continuing without it"
+elif command -v yum > /dev/null; then
+    info "Red Hat-based distro detected - Using Yum"
+    sudo yum -y install git zsh util-linux-user
+    sudo yum -y install eza || error "Could not install eza - Continuing without it"
 else
-   echo ${ESCAPE} "${RED}### No package manager detected - Cannot install dependencies - Exiting${NC}" >&2
-   exit 1
+    error "No package manager detected - Cannot install dependencies - Exiting"
+    exit 1
 fi
 
-# Use the update-zsh-plugins script to update ZSH plugins
-echo ${ESCAPE} "${RED}### ${GREEN}Installing/updating ZSH plugins${NC}"
-
+info "Installing/updating ZSH plugins"
 ~/.local/bin/update-zsh-plugins
 
-# Change the default shell for the logged in user to ZSH
-echo ${ESCAPE} "${RED}### ${GREEN}Changing default shell to ZSH${NC}"
-sudo chsh -s $(which zsh) $(whoami)
+zsh_path="$(command -v zsh)"
+if [[ "${SHELL:-}" != "${zsh_path}" ]]; then
+    info "Changing default shell to ZSH"
+    sudo chsh -s "${zsh_path}" "$(whoami)"
+fi
 
-# Start a new instance of ZSH
-echo ${ESCAPE} "${RED}### ${GREEN}Starting ZSH...${NC}"
-
-zsh
+info "Starting ZSH..."
+exec zsh
